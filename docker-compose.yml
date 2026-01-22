@@ -1,0 +1,32 @@
+version: '3.8'
+
+services:
+  transfer-ui:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: transfer-ui
+    ports:
+      - "3000:80"
+    environment:
+      - BACKEND_URL=http://backend:8080
+    depends_on:
+      - backend
+    networks:
+      - transfer-network
+    restart: unless-stopped
+
+  # Backend service (if you want to run backend in Docker too)
+  # Uncomment and configure if your backend is containerized
+  # backend:
+  #   image: your-backend-image:latest
+  #   container_name: transfer-backend
+  #   ports:
+  #     - "8080:8080"
+  #   networks:
+  #     - transfer-network
+  #   restart: unless-stopped
+
+networks:
+  transfer-network:
+    driver: bridge
