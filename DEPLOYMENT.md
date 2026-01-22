@@ -1,157 +1,168 @@
-# Docker Deployment Guide
+# Deployment Guide
 
 This guide explains how to deploy the Transfer UI application using Docker.
 
 ## Prerequisites
 
-- Docker installed on your server
-- Docker Compose (optional, for easier deployment)
+- Docker (version 20.10 or higher)
+- Docker Compose (version 2.0 or higher)
+- Backend API service running and accessible
 
 ## Quick Start
 
 ### Option 1: Using Docker Compose (Recommended)
 
-1. **Build and run:**
+1. **Set the backend URL** (if different from default):
+   ```bash
+   export BACKEND_URL=http://your-backend-host:8080
+   ```
+
+2. **Build and run**:
    ```bash
    docker-compose up -d
    ```
 
-2. **Access the application:**
-   - Frontend: http://localhost:3000
-   - The nginx proxy will forward `/transfer` requests to the backend
-
-3. **Stop the application:**
-   ```bash
-   docker-compose down
-   ```
+3. **Access the application**:
+   Open your browser and navigate to `http://localhost`
 
 ### Option 2: Using Docker directly
 
-1. **Build the Docker image:**
+1. **Build the Docker image**:
    ```bash
    docker build -t transfer-ui:latest .
    ```
 
-2. **Run the container:**
+2. **Run the container**:
    ```bash
    docker run -d \
      --name transfer-ui \
-     -p 3000:80 \
-     --network transfer-network \
-     transfer-ui:latest
-   ```
-
-3. **If backend is on the same network:**
-   ```bash
-   # Create network first
-   docker network create transfer-network
-   
-   # Run with network
-   docker run -d \
-     --name transfer-ui \
-     -p 3000:80 \
-     --network transfer-network \
+     -p 80:80 \
+     -e BACKEND_URL=http://your-backend-host:8080 \
+     --restart unless-stopped \
      transfer-ui:latest
    ```
 
 ## Configuration
 
-### Backend URL Configuration
+### Environment Variables
 
-The nginx configuration in `nginx.conf` proxies `/transfer` requests to `http://backend:8080`.
+- `BACKEND_URL`: The URL of your backend API service
+  - Default: `http://host.docker.internal:8080`
+  - For local development: `http://host.docker.internal:8080`
+  - For production: `http://your-backend-domain.com:8080`
+  - For Docker network: `http://backend-service:8080` (if backend is in same docker network)
 
-**If your backend is NOT in Docker:**
+### Port Configuration
 
-1. **Option A: Update nginx.conf**
-   - Change `proxy_pass http://backend:8080;` to your backend URL
-   - Rebuild the Docker image
+The application runs on port 80 by default. To change the port, modify the port mapping in `docker-compose.yml`:
 
-2. **Option B: Use host network mode**
+```yaml
+ports:
+  - "8080:80"  # Change 8080 to your desired port
+```
+
+## Production Deployment
+
+### On a Single Server
+
+1. **Clone the repository**:
    ```bash
-   docker run -d \
-     --name transfer-ui \
-     -p 3000:80 \
-     --network host \
-     transfer-ui:latest
-   ```
-   Then update nginx.conf to use `http://localhost:8080` or your backend IP
-
-3. **Option B: Use environment variable (requires nginx template)**
-   - Use a tool like `envsubst` or `dockerize` to inject environment variables
-
-### Production Deployment
-
-1. **Build for production:**
-   ```bash
-   docker build -t transfer-ui:latest .
+   git clone <repository-url>
+   cd transfer-ui
    ```
 
-2. **Tag for registry (if using Docker registry):**
+2. **Set environment variables**:
    ```bash
-   docker tag transfer-ui:latest your-registry.com/transfer-ui:latest
-   docker push your-registry.com/transfer-ui:latest
+   export BACKEND_URL=http://your-production-backend:8080
    ```
 
-3. **Deploy on server:**
-   ```bash
-   docker pull your-registry.com/transfer-ui:latest
-   docker run -d \
-     --name transfer-ui \
-     -p 80:80 \
-     --restart unless-stopped \
-     your-registry.com/transfer-ui:latest
-   ```
-
-## Server Deployment Steps
-
-1. **Copy files to server:**
-   ```bash
-   scp -r . user@server:/opt/transfer-ui/
-   ```
-
-2. **SSH into server:**
-   ```bash
-   ssh user@server
-   cd /opt/transfer-ui
-   ```
-
-3. **Build and run:**
+3. **Build and deploy**:
    ```bash
    docker-compose up -d --build
    ```
 
-4. **Check logs:**
+4. **Verify deployment**:
    ```bash
-   docker-compose logs -f transfer-ui
+   docker ps
+   curl http://localhost/health
    ```
 
-5. **Update application:**
+### With Reverse Proxy (Nginx/Apache)
+
+If you're using a reverse proxy in front of the Docker container:
+
+1. Configure your reverse proxy to forward requests to `http://localhost:80`
+2. Ensure the `BACKEND_URL` environment variable points to your backend service
+3. The application will handle API proxying internally
+
+### With Load Balancer
+
+1. Deploy multiple instances:
    ```bash
-   git pull  # or copy new files
+   docker-compose up -d --scale transfer-ui=3
+   ```
+
+2. Configure your load balancer to distribute traffic across instances
+3. Ensure all instances have the same `BACKEND_URL` configuration
+
+## Updating the Application
+
+1. **Pull latest changes**:
+   ```bash
+   git pull
+   ```
+
+2. **Rebuild and restart**:
+   ```bash
    docker-compose up -d --build
    ```
 
 ## Troubleshooting
 
-### Backend connection issues
+### Container won't start
 
-- Check if backend is accessible from the container
-- Verify network configuration
-- Check nginx logs: `docker logs transfer-ui`
+- Check logs: `docker-compose logs transfer-ui`
+- Verify Docker is running: `docker ps`
+- Check port availability: `netstat -tuln | grep 80`
 
-### Port conflicts
+### API requests failing
 
-- Change the port mapping in docker-compose.yml: `"8080:80"` instead of `"3000:80"`
+- Verify `BACKEND_URL` is correct: `docker exec transfer-ui env | grep BACKEND_URL`
+- Test backend connectivity: `curl $BACKEND_URL/transfer/v1/health`
+- Check nginx logs: `docker exec transfer-ui cat /var/log/nginx/error.log`
 
-### Build issues
+### Static files not loading
 
-- Ensure Node.js 18+ is available in the builder stage
-- Check that all dependencies are in package.json
+- Verify build completed: `docker-compose logs transfer-ui | grep build`
+- Check nginx configuration: `docker exec transfer-ui cat /etc/nginx/conf.d/default.conf`
+- Ensure dist folder exists: `docker exec transfer-ui ls -la /usr/share/nginx/html`
 
-## Environment Variables
+## Health Check
 
-Currently, the app uses hardcoded API paths. For production, consider:
+The application includes a health check endpoint:
 
-1. Using environment variables for backend URL
-2. Updating `vite.config.js` to use `import.meta.env.VITE_API_URL`
-3. Using a build-time environment variable injection
+```bash
+curl http://localhost/health
+```
+
+Should return: `healthy`
+
+## Stopping the Application
+
+```bash
+docker-compose down
+```
+
+Or for direct Docker:
+
+```bash
+docker stop transfer-ui
+docker rm transfer-ui
+```
+
+## Additional Notes
+
+- The application uses nginx to serve static files and proxy API requests
+- All API requests to `/transfer/*` are proxied to the backend service
+- Static assets are cached for 1 year
+- The application supports CORS for cross-origin requests
